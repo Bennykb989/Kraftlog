@@ -293,7 +293,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
 <section class="band" style="padding-top:0"><div class="wrap card">
   <h2>Daten &amp; Sicherung</h2>
-  <p style="margin:-4px 0 10px;font-size:13px;color:var(--mut)">App-Version 6 (24.12.)</p>
+  <p style="margin:-4px 0 10px;font-size:13px;color:var(--mut)">App-Version 7 (24.12.)</p>
   <p class="msg" id="store"></p>
   <div class="acts"><button type="button" class="btn" id="exp">Daten sichern</button><label class="btn" for="imp" style="margin:0;color:var(--ink);display:inline-flex;align-items:center">Sicherung laden</label><input type="file" id="imp" accept="application/json,.json" hidden><span class="msg" id="bMsg"></span></div>
 </div></section>
@@ -639,8 +639,8 @@ const classify=R=>{const M=R.frames.filter(f=>f.m).map(f=>f.m);if(!M.length)retu
   return null};
 const smooth=a=>a.map((x,i)=>{const w=a.slice(Math.max(0,i-2),i+3).filter(y=>y!=null);return x==null||!w.length?null:w.reduce((s,y)=>s+y,0)/w.length});
 const findReps=s=>{const v=s.filter(x=>x!=null);if(v.length<6)return[];const mx=Math.max(...v),mn=Math.min(...v),rg=mx-mn;if(rg<25)return[];
-  const lo=mn+rg*.35,hi=mx-rg*.35,out=[];let st='top',mi=-1;
-  s.forEach((x,i)=>{if(x==null)return;if(st==='top'){if(x<lo){st='down';mi=i}}else{if(x<s[mi])mi=i;if(x>hi){out.push(mi);st='top'}}});return out};
+  const lo=mn+rg*.35,hi=mx-rg*.35,out=[];let st='wait',mi=-1;
+  s.forEach((x,i)=>{if(x==null)return;if(st==='wait'){if(x>hi)st='top';return}if(st==='top'){if(x<lo){st='down';mi=i}}else{if(x<s[mi])mi=i;if(x>hi){out.push(mi);st='top'}}});return out};
 const avg=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
 const d0=x=>Math.round(x)+'°';
 
@@ -653,10 +653,19 @@ const evaluate=R=>{metrics(R);const det=classify(R);R.det=det;R.auto=ckEx==='aut
   const ser=smooth(F.map(f=>f.m?f.m[ex.m]:null));R.ser=ser;R.ex=ex.id;
   let bi=R.kind==='vid'?findReps(ser):[];R.reps=bi.length;
   if(!bi.length){const v=ser.map((x,i)=>[x,i]).filter(p=>p[0]!=null);bi=[v.reduce((a,b)=>b[0]<a[0]?b:a)[1]]}
+  const raw=i=>{const m=F[i]&&F[i].m;const x=m&&m[ex.m];return x!=null&&x<999?x:null};
+  const med=a=>{const v=a.filter(x=>x!=null&&x<999).sort((x,y)=>x-y);return v.length?(v.length%2?v[v.length>>1]:(v[v.length/2-1]+v[v.length/2])/2):null};
+  // Tiefpunkt: echtes Minimum im Bild rund um das geglättete Minimum (passt zur Zahl im Video)
+  bi=bi.map(c=>{let b=c;for(let i=Math.max(0,c-3);i<=Math.min(F.length-1,c+3);i++)if(raw(i)!=null&&(raw(b)==null||raw(i)<raw(b)))b=i;return b});
   R.key=bi[Math.floor(bi.length/2)];
-  const B=bi.map(i=>F[i].m).filter(Boolean),Bv=k=>avg(B.map(m=>m[k]).filter(x=>x!=null&&x<999));
-  const tops=[];if(R.kind==='vid'){const ed=[0,...bi,F.length-1];for(let j=0;j<ed.length-1;j++){let best=-1;for(let i=ed[j];i<=ed[j+1];i++)if(ser[i]!=null&&(best<0||ser[i]>ser[best]))best=i;if(best>=0)tops.push(best)}}
-  const T=tops.map(i=>F[i].m).filter(Boolean),Tv=k=>avg(T.map(m=>m[k]).filter(x=>x!=null));
+  const B=bi.map(i=>F[i].m).filter(Boolean),Bv=k=>med(B.map(m=>m[k]));
+  // Hochpunkte: echtes Maximum je Abschnitt; Anfang/Ende des Videos (Auf-/Absteigen) nur, wenn dort wirklich die Endposition erreicht ist
+  const segMax=(a,b)=>{let best=-1;for(let i=a;i<=b;i++)if(raw(i)!=null&&(best<0||raw(i)>raw(best)))best=i;return best};
+  let tops=[];if(R.kind==='vid'){const inner=[];for(let j=0;j<bi.length-1;j++){const t=segMax(bi[j],bi[j+1]);if(t>=0)inner.push(t)}
+    const edges=[segMax(0,bi[0]),segMax(bi[bi.length-1],F.length-1)].filter(t=>t>=0);
+    if(inner.length){const ref=med(inner.map(raw));tops=[...inner,...edges.filter(t=>raw(t)>=ref-10)]}
+    else if(edges.length)tops=[edges.reduce((a,b)=>raw(b)>raw(a)?b:a)]}
+  R.tops=tops;R.bi=R.reps?bi:[];const T=tops.map(i=>F[i].m).filter(Boolean),Tv=k=>med(T.map(m=>m[k]));
   const q=avg(ok.map(f=>f.m.q)),cov=ok.length/F.length;
   if(cov<.6||q<.5)add('warn','Person nur teilweise erkannt',`In ${Math.round(cov*100)} % der Bilder erkannt. Ganzen Körper ins Bild, mehr Licht – die Werte sind unsicher.`,0);
   const front=avg(ok.map(f=>f.m.front?1:0))>.5;R.front=front;
@@ -669,7 +678,7 @@ const evaluate=R=>{metrics(R);const det=classify(R);R.det=det;R.auto=ckEx==='aut
       if(tr!=null){if(tr<=45)add('ok','Oberkörper stabil',`Vorneigung in der Tiefe ca. ${d0(tr)}.`);else if(tr<=60)add('warn','Deutliche Vorneigung',`Ca. ${d0(tr)}. Bei Low-Bar-Technik normal, sonst Brust aufrichten und Gewicht über dem Mittelfuß halten.`,5);else add('bad','Oberkörper kippt stark nach vorne',`Ca. ${d0(tr)}. Brust raus, Rumpf fest, Gewicht über dem Mittelfuß – ggf. Fersen erhöhen oder Mobilität verbessern.`,15)}}
     const tk=Tv('knee');if(tk!=null&&!front){if(tk>=165)add('ok','Oben vollständig gestreckt','');else add('warn','Oben nicht ganz gestreckt',`Kniewinkel oben ca. ${d0(tk)}.`,5)}
     if(B.length>2&&!front){const ks=B.map(m=>m.knee).filter(x=>x!=null),sp=Math.max(...ks)-Math.min(...ks);if(sp>15)add('warn','Tiefe schwankt',`Zwischen ${d0(Math.min(...ks))} und ${d0(Math.max(...ks))} je Wiederholung – gleichmäßig tief gehen.`,5)}}
-  if(ex.id==='deadlift'){const th=Tv('hip')??Math.max(...ok.map(f=>f.m.hip||0)),tt=Tv('trunk'),bar=Bv('bar'),bh=Bv('hip'),bk=Bv('knee');
+  if(ex.id==='deadlift'){const th=Tv('hip')??Math.max(...ok.map(f=>f.m.hip||0)),upr=ok.filter(f=>f.m.hip>150).map(f=>f.m.trunk),tt=upr.length?Math.min(...upr):Tv('trunk'),bar=Bv('bar'),bh=Bv('hip'),bk=Bv('knee');
     if(th>=165)add('ok','Hüfte oben vollständig gestreckt',`Hüftwinkel oben ca. ${d0(th)}.`);else add('warn','Oben nicht ganz aufgerichtet',`Hüftwinkel oben ca. ${d0(th)}. Am Ende Po anspannen und Hüfte ganz nach vorne bringen.`,15);
     if(tt!=null&&tt<-15)add('bad','Oben nach hinten gelehnt',`Rücklage ca. ${d0(-tt)}. Nur aufrichten, nicht überstrecken.`,10);
     if(bar!=null){if(bar>.35)add('bad','Hantel zu weit vom Körper',`Hände unten deutlich vor dem Mittelfuß. Stange nah an den Beinen führen.`,15);else add('ok','Hantel nah am Körper','Die Hände bleiben über dem Mittelfuß.')}
@@ -728,7 +737,7 @@ const drawCk=()=>{if(!ckCur||ckCur.kind!=='vid'||!ckCur.ex)return;const W=ckSvg.
   const X=t=>L+t/(R.dur||1)*(W-L-Rr),Y=a=>T+(1-(a-lo)/(hi-lo||1))*(H-T-B);let g='';
   for(let a=Math.ceil(lo/30)*30;a<=hi;a+=30)g+=`<line x1="${L}" x2="${W-Rr}" y1="${Y(a)}" y2="${Y(a)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(a)+4}" font-size="12" text-anchor="end" fill="var(--mut)">${a}°</text>`;
   const d=s.map((a,i)=>a==null||a>=999?null:[X(F[i].t),Y(a)]).reduce((acc,p)=>{if(!p){acc.pen=true;return acc}acc.s+=(acc.pen?'M':'L')+p[0].toFixed(1)+' '+p[1].toFixed(1);acc.pen=false;return acc},{s:'',pen:true}).s;
-  const bi=R.reps?findReps(s):[];
+  const bi=R.bi||[];
   ckSvg.innerHTML=g+`<path d="${d}" fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/>`+bi.map((i,n)=>`<circle cx="${X(F[i].t)}" cy="${Y(s[i])}" r="5" fill="var(--acc)" stroke="var(--ink)" stroke-width="1.5"/><text x="${X(F[i].t)}" y="${Y(s[i])+20}" font-size="12" text-anchor="middle" fill="var(--mut)">${n+1}</text>`).join('')+`<text x="${W-Rr}" y="${H-6}" font-size="12" text-anchor="end" fill="var(--mut)">${fn(R.dur,1)} s</text>`;
   $('#ckChartT').textContent=MLBL[ex.m]+' im Verlauf';$('#ckChartNote').textContent=R.reps?'Die gelben Punkte sind die tiefsten Stellen der erkannten Wiederholungen. Tippe aufs Video, um sie anzusehen.':'Keine Wiederholung erkannt – zeigt der Verlauf keine klaren Täler, war die Person evtl. verdeckt.'};
 new ResizeObserver(drawCk).observe(ckSvg);
