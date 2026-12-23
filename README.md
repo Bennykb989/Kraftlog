@@ -14,6 +14,6 @@ Zusätzlich enthält `foods.json` 30 berechnete Gerichte (z. B. Hirschgulasch, C
 
 ## Technik-Check
 
-Der Bereich „Technik“ wertet Videos oder Fotos einer Übung direkt auf dem Gerät aus (nichts wird hochgeladen): Gelenkwinkel, Wiederholungen, Tempo und typische Fehler für Kniebeuge, Kreuzheben, Ausfallschritt, Liegestütz, Bizepscurls und Schulterdrücken.
+Der Bereich „Technik“ wertet Videos oder Fotos einer Übung direkt auf dem Gerät aus (nichts wird hochgeladen): Gelenkwinkel, Wiederholungen, Tempo und typische Fehler für Kniebeuge, Kreuzheben, Ausfallschritt, Liegestütz, Dips, Bizepscurls und Schulterdrücken – die Übung wird bei Videos automatisch erkannt.
 
 Bewegungserkennung: [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) (`@mediapipe/tasks-vision` 1.5.0 und Modell `pose_landmarker_lite`), © The MediaPipe Authors, Apache License 2.0 – liegt unter `vendor/mediapipe/`.

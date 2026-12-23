@@ -565,13 +565,15 @@ const EXS=[{id:'squat',n:'Kniebeuge',m:'knee',tip:'Von der Seite filmen, ganzer 
  {id:'deadlift',n:'Kreuzheben',m:'hip',tip:'Von der Seite filmen, Hantel und ganzer Körper im Bild.'},
  {id:'lunge',n:'Ausfallschritt',m:'kneeMin',tip:'Von der Seite filmen, beide Beine sichtbar.'},
  {id:'pushup',n:'Liegestütz',m:'elbow',tip:'Von der Seite filmen, Handy auf Bodenhöhe, Kopf bis Fuß im Bild.'},
+ {id:'dips',n:'Dips',m:'elbow',tip:'Von der Seite filmen, ganzer Körper inklusive Barren im Bild.'},
  {id:'curl',n:'Bizepscurls',m:'elbow',tip:'Von der Seite filmen, der Arm zur Kamera hin.'},
  {id:'press',n:'Schulterdrücken (stehend)',m:'elbow',tip:'Von der Seite filmen, Arme in der höchsten Position noch im Bild.'}];
 const MLBL={knee:'Kniewinkel',kneeMin:'Winkel vorderes Knie',hip:'Hüftwinkel',elbow:'Ellbogenwinkel'};
-let ckEx='squat',PL=null,PLp=null,tsc=0,ckUrl=null,ckCur=null,ckBusy=false;
+let ckEx='auto',PL=null,PLp=null,tsc=0,ckUrl=null,ckCur=null,ckBusy=false;
 const LINKS=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32],[27,29],[28,30]];
-const renderEx=()=>{$('#ckEx').innerHTML=EXS.map(e=>`<button class="chip" data-x="${e.id}" aria-pressed="${e.id===ckEx}">${e.n}</button>`).join('');$('#ckTip').textContent=EXS.find(e=>e.id===ckEx).tip};
-$('#ckEx').addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(!b||ckBusy)return;ckEx=b.dataset.x;renderEx();if(ckCur&&ckCur.frames){evaluate(ckCur);showRes()}});
+const exOf=id=>EXS.find(e=>e.id===id)||EXS[0];
+const renderEx=()=>{$('#ckEx').innerHTML=[{id:'auto',n:'Automatisch'},...EXS].map(e=>`<button class="chip" data-x="${e.id}" aria-pressed="${e.id===ckEx}">${e.n}</button>`).join('');$('#ckTip').textContent=ckEx==='auto'?'Die App erkennt die Übung selbst (Kniebeuge, Kreuzheben, Ausfallschritt, Liegestütz, Dips, Bizepscurls, Schulterdrücken). Klappt das nicht, wähle sie aus. Am besten von der Seite filmen.':exOf(ckEx).tip};
+$('#ckEx').addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(!b||ckBusy)return;ckEx=b.dataset.x;renderEx();if(ckCur&&ckCur.frames){evaluate(ckCur);showRes();updateSaved()}});
 
 const loadPL=()=>PLp||(PLp=(async()=>{
   const mp=await import('./vendor/mediapipe/vision_bundle.mjs');
@@ -621,7 +623,15 @@ const metrics=(R)=>{const{w,h,frames}=R;const vis=s=>frames.reduce((a,f)=>a+(f.l
       trunk:Math.atan2((sh.x-hp.x)*face,hp.y-sh.y)*180/Math.PI,line,sag:-cross,hipBelowKnee:hp.y>=kn.y-0.03*tl,
       bar:Math.abs(wr.x-an.x)/tl,upper:Math.atan2((el.x-sh.x)*face,el.y-sh.y)*180/Math.PI,wristUp:wr.y<no.y,
       front:sw>0.55,valgus:Math.abs(P(25).x-P(26).x)/(Math.abs(P(27).x-P(28).x)||1),
+      arm:Math.atan2(el.y-sh.y,Math.abs(el.x-sh.x))*180/Math.PI,shy:sh.y,wry:wr.y,tl,bodyH:Math.atan2(Math.abs(an.y-sh.y),Math.abs(an.x-sh.x))*180/Math.PI,kd:Math.abs((kL??0)-(kR??0)),
       q:[sh,hp,kn,an,el,wr].reduce((a,p)=>a+p.v,0)/6}}};
+const classify=R=>{const M=R.frames.filter(f=>f.m).map(f=>f.m);if(!M.length)return null;
+  const vals=k=>M.map(m=>m[k]).filter(x=>x!=null&&x<999),rng=k=>{const v=vals(k);return v.length?Math.max(...v)-Math.min(...v):0},med=k=>{const v=vals(k).sort((a,b)=>a-b);return v.length?v[v.length>>1]:null};
+  if(med('bodyH')<35)return'pushup';if(M.length<6)return null;
+  const tl=med('tl')||1,rk=rng('knee'),rkm=rng('kneeMin'),rh=rng('hip'),re=rng('elbow'),shM=rng('shy')/tl,wrM=rng('wry')/tl,legs=Math.max(rk,rkm);
+  if(legs>40||rh>45){if(rh>legs+25&&rk<50)return'deadlift';const lowK=Math.min(...vals('kneeMin')),kdB=M.filter(m=>m.kneeMin<lowK+20).map(m=>m.kd);if(kdB.length&&avg(kdB)>40)return'lunge';return'squat'}
+  if(re>40){if(M.filter(m=>m.wristUp).length/M.length>.3)return'press';if(shM>.2&&wrM<shM*.7)return'dips';return'curl'}
+  return null};
 const smooth=a=>a.map((x,i)=>{const w=a.slice(Math.max(0,i-2),i+3).filter(y=>y!=null);return x==null||!w.length?null:w.reduce((s,y)=>s+y,0)/w.length});
 const findReps=s=>{const v=s.filter(x=>x!=null);if(v.length<6)return[];const mx=Math.max(...v),mn=Math.min(...v),rg=mx-mn;if(rg<25)return[];
   const lo=mn+rg*.35,hi=mx-rg*.35,out=[];let st='top',mi=-1;
@@ -630,8 +640,11 @@ const avg=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
 const d0=x=>Math.round(x)+'°';
 
 // ---------- Bewertung ----------
-const evaluate=R=>{metrics(R);const ex=EXS.find(e=>e.id===ckEx),F=R.frames,ok=F.filter(f=>f.m),fd=[];let pen=0;
+const evaluate=R=>{metrics(R);const det=classify(R);R.det=det;R.auto=ckEx==='auto';
+  if(R.auto&&!det){R.ex=null;R.find=[{k:'info',t:'Übung nicht eindeutig erkannt',d:R.kind==='img'?'Auf einem Foto lässt sich die Übung meist nicht erkennen. Bitte oben die Übung antippen.':'Bitte oben die Übung antippen – die Bewertung wird dann sofort neu berechnet.'}];R.score=null;R.reps=0;R.key=Math.max(0,R.frames.findIndex(f=>f.m));return}
+  const ex=exOf(R.auto?det:ckEx),F=R.frames,ok=F.filter(f=>f.m),fd=[];let pen=0;
   const add=(k,t,d,p=0)=>{fd.push({k,t,d});pen+=p};
+  if(!R.auto&&det&&det!==ex.id)add('warn','Sieht eher nach '+exOf(det).n+' aus',`Bewertet wird gerade als ${ex.n}. Passt das nicht, oben „${exOf(det).n}“ antippen.`,0);
   const ser=smooth(F.map(f=>f.m?f.m[ex.m]:null));R.ser=ser;R.ex=ex.id;
   let bi=R.kind==='vid'?findReps(ser):[];R.reps=bi.length;
   if(!bi.length){const v=ser.map((x,i)=>[x,i]).filter(p=>p[0]!=null);bi=[v.reduce((a,b)=>b[0]<a[0]?b:a)[1]]}
@@ -664,6 +677,12 @@ const evaluate=R=>{metrics(R);const ex=EXS.find(e=>e.id===ckEx),F=R.frames,ok=F.
     if(e!=null){if(e<=95)add('ok','Gute Tiefe',`Ellbogen unten ca. ${d0(e)} gebeugt.`);else add('warn','Tiefer runter',`Ellbogen nur ca. ${d0(e)}. Brust bis knapp über den Boden.`,15)}
     if(ln>=160)add('ok','Körper bildet eine Linie','Schulter, Hüfte und Knöchel bleiben in einer Linie.');else if(sag!=null&&sag>0)add('bad','Hüfte hängt durch',`Körperlinie bis ${d0(ln)}. Bauch und Po fest anspannen.`,20);else add('warn','Po zu hoch',`Körperlinie bis ${d0(ln)}. Hüfte in Linie mit Schultern und Füßen.`,10);
     if(te!=null){if(te>=155)add('ok','Oben gestreckt','');else add('warn','Oben nicht ganz gestreckt',`Ellbogen oben ca. ${d0(te)}.`,5)}}
+  if(ex.id==='dips'){const e=Bv('elbow'),te=Tv('elbow')??Math.max(...ok.map(f=>f.m.elbow||0)),at=Bv('arm'),lr=Math.max(...['knee','hip'].map(k=>{const v=ok.map(f=>f.m[k]).filter(x=>x!=null);return v.length?Math.max(...v)-Math.min(...v):0})),tr=Bv('trunk');
+    if(e!=null){if(e<=95||(at!=null&&at<=10))add('ok','Gute Tiefe',`Ellbogen unten ca. ${d0(e)} – Oberarm etwa parallel zum Boden.`);else if(e<=110)add('warn','Etwas tiefer möglich',`Ellbogen unten ca. ${d0(e)}. Bis der Oberarm etwa parallel zum Boden ist.`,10);else add('bad','Zu wenig Tiefe',`Ellbogen unten nur ca. ${d0(e)}. Tiefer absenken oder mit Unterstützung (Band, Maschine) üben.`,20)}
+    if(at!=null&&at<-25)add('warn','Sehr tief',`Schulter deutlich unter dem Ellbogen – das belastet das Schultergelenk. Nur bis Oberarm parallel absenken.`,10);
+    if(te>=160)add('ok','Oben ausgestreckt',`Ellbogen oben ca. ${d0(te)}.`);else add('warn','Oben nicht ganz ausgestreckt',`Ellbogen oben ca. ${d0(te)}. Arme oben fast ganz strecken.`,5);
+    if(R.kind==='vid'&&lr>35)add('bad','Schwung aus den Beinen',`Beine/Hüfte bewegen sich um ca. ${d0(lr)}. Beine ruhig halten, kein Kipping.`,15);
+    if(tr!=null)add('info','Oberkörperneigung ca. '+d0(Math.abs(tr)),'Aufrechter trainiert mehr den Trizeps, stärker nach vorne geneigt mehr die Brust.')}
   if(ex.id==='curl'){const e=Bv('elbow'),te=Tv('elbow')??Math.max(...ok.map(f=>f.m.elbow||0)),trs=ok.map(f=>f.m.trunk),up=Math.max(...ok.map(f=>Math.abs(f.m.upper||0)));
     if(e!=null){if(e<=60)add('ok','Voll hochgezogen',`Ellbogen oben ca. ${d0(e)}.`);else add('warn','Nicht ganz hochgezogen',`Ellbogen nur bis ca. ${d0(e)} gebeugt.`,10)}
     if(te>=145)add('ok','Unten gestreckt','Volle Bewegung genutzt.');else add('warn','Unten nicht ganz gestreckt',`Ellbogen unten ca. ${d0(te)}. Arm fast ganz strecken.`,10);
@@ -681,24 +700,24 @@ const drawPose=(cv,lm,w,h,label)=>{const c=cv.getContext('2d');c.clearRect(0,0,c
   c.lineWidth=Math.max(2,sx/160);c.lineCap='round';
   for(const[a,b]of LINKS){if(lm[a][2]<.3||lm[b][2]<.3)continue;const main=[a,b].every(i=>i<11||i%2===(s?0:1));c.strokeStyle=main?'#f2c230':'rgba(255,255,255,.55)';c.beginPath();c.moveTo(lm[a][0]*sx,lm[a][1]*sy);c.lineTo(lm[b][0]*sx,lm[b][1]*sy);c.stroke()}
   for(const i of[11,12,13,14,15,16,23,24,25,26,27,28]){if(lm[i][2]<.3)continue;c.fillStyle=i%2===(s?0:1)?'#f2c230':'#fff';c.beginPath();c.arc(lm[i][0]*sx,lm[i][1]*sy,Math.max(3,sx/110),0,7);c.fill()}
-  if(label){const mm=EXS.find(e=>e.id===ckEx).m,ka=k=>{const P=i=>({x:lm[i][0]*w,y:lm[i][1]*h});return ang(P(k-2),P(k),P(k+2))??999};const j=mm==='kneeMin'?(ka(25)<=ka(26)?25:26):({knee:25,hip:23,elbow:13}[mm]+s);const x=lm[j][0]*sx+10,y=lm[j][1]*sy-10;c.font=`600 ${Math.max(14,sx/28)}px "Barlow Condensed",sans-serif`;c.lineWidth=4;c.strokeStyle='#000';c.strokeText(label,x,y);c.fillStyle='#fff';c.fillText(label,x,y)}};
+  if(label){const mm=exOf(ckCur&&ckCur.ex).m,ka=k=>{const P=i=>({x:lm[i][0]*w,y:lm[i][1]*h});return ang(P(k-2),P(k),P(k+2))??999};const j=mm==='kneeMin'?(ka(25)<=ka(26)?25:26):({knee:25,hip:23,elbow:13}[mm]+s);const x=lm[j][0]*sx+10,y=lm[j][1]*sy-10;c.font=`600 ${Math.max(14,sx/28)}px "Barlow Condensed",sans-serif`;c.lineWidth=4;c.strokeStyle='#000';c.strokeText(label,x,y);c.fillStyle='#fff';c.fillText(label,x,y)}};
 const fitCanvas=()=>{const el=ckCur&&ckCur.kind==='img'?$('#ckImg'):$('#ckVid'),cv=$('#ckCv');cv.style.left=el.offsetLeft+'px';cv.style.top=el.offsetTop+'px';cv.style.width=el.clientWidth+'px';cv.style.height=el.clientHeight+'px';
   const dpr=window.devicePixelRatio||1;cv.width=Math.round(el.clientWidth*dpr);cv.height=Math.round(el.clientHeight*dpr)};
 const frameAt=t=>{const F=ckCur.frames;let b=0;for(let i=0;i<F.length;i++)if(Math.abs(F[i].t-t)<Math.abs(F[b].t-t))b=i;return b};
-const overlay=()=>{if(!ckCur)return;fitCanvas();const i=ckCur.kind==='img'?0:frameAt($('#ckVid').currentTime),f=ckCur.frames[i],ex=EXS.find(e=>e.id===ckEx);
+const overlay=()=>{if(!ckCur)return;fitCanvas();const i=ckCur.kind==='img'?0:frameAt($('#ckVid').currentTime),f=ckCur.frames[i],ex=exOf(ckCur.ex);
   drawPose($('#ckCv'),f.lm,ckCur.w,ckCur.h,f.m&&f.m[ex.m]!=null&&f.m[ex.m]<999?d0(f.m[ex.m]):'')};
 {const v=$('#ckVid');const loop=()=>{overlay();if(!v.paused&&!v.ended)(v.requestVideoFrameCallback?v.requestVideoFrameCallback(loop):requestAnimationFrame(loop))};
  v.addEventListener('play',loop);v.addEventListener('seeked',overlay);v.addEventListener('loadeddata',overlay);$('#ckImg').addEventListener('load',overlay);
  const ro2=new ResizeObserver(()=>overlay());ro2.observe($('#ckMedia'))}
 const IC={ok:'✓',warn:'!',bad:'!',info:'i'};
 const verdict=s=>s>=85?'Sehr gut':s>=70?'Gut':s>=50?'Ausbaufähig':'Technik prüfen';
-const showRes=()=>{const R=ckCur,ex=EXS.find(e=>e.id===R.ex);$('#ckStage').hidden=false;$('#ckChartCard').hidden=R.kind!=='vid';
-  $('#ckScore').textContent=R.score;$('#ckLbl').textContent=verdict(R.score)+' · '+ex.n;
+const showRes=()=>{const R=ckCur;$('#ckStage').hidden=false;$('#ckChartCard').hidden=R.kind!=='vid'||!R.ex;
+  $('#ckScore').textContent=R.score??'–';$('#ckLbl').textContent=R.ex?verdict(R.score)+' · '+exOf(R.ex).n+(R.auto?' (automatisch erkannt)':''):'Übung wählen';
   $('#ckMeta').textContent=(R.kind==='vid'?(R.reps?R.reps+' Wiederholung'+(R.reps>1?'en':'')+' erkannt':'Keine vollständige Wiederholung erkannt')+(R.reptime?' · ca. '+fn(R.reptime,1)+' s je Wiederholung':''):'Foto – Bewertung der gezeigten Position')+(R.front?' · Ansicht von vorne':' · Ansicht von der Seite');
   $('#ckFinds').innerHTML=R.find.map(x=>`<li class="${x.k}"><span class="ic">${IC[x.k]}</span><span><b>${esc(x.t)}</b>${esc(x.d)}</span></li>`).join('');
   if(R.kind==='vid'){const v=$('#ckVid');v.currentTime=R.frames[R.key].t}else overlay();drawCk();renderCkHist()};
 const ckSvg=$('#ckChart');
-const drawCk=()=>{if(!ckCur||ckCur.kind!=='vid')return;const W=ckSvg.clientWidth,H=ckSvg.clientHeight;if(!W||!H)return;const R=ckCur,F=R.frames,s=R.ser,ex=EXS.find(e=>e.id===R.ex);
+const drawCk=()=>{if(!ckCur||ckCur.kind!=='vid'||!ckCur.ex)return;const W=ckSvg.clientWidth,H=ckSvg.clientHeight;if(!W||!H)return;const R=ckCur,F=R.frames,s=R.ser,ex=exOf(R.ex);
   const v=s.filter(x=>x!=null&&x<999);if(!v.length){ckSvg.innerHTML='';return}const lo=Math.max(0,Math.min(...v)-10),hi=Math.min(180,Math.max(...v)+10),L=40,Rr=12,T=12,B=26;
   const X=t=>L+t/(R.dur||1)*(W-L-Rr),Y=a=>T+(1-(a-lo)/(hi-lo||1))*(H-T-B);let g='';
   for(let a=Math.ceil(lo/30)*30;a<=hi;a+=30)g+=`<line x1="${L}" x2="${W-Rr}" y1="${Y(a)}" y2="${Y(a)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(a)+4}" font-size="12" text-anchor="end" fill="var(--mut)">${a}°</text>`;
@@ -711,10 +730,12 @@ const thumb=()=>{const R=ckCur,src=R.kind==='img'?$('#ckImg'):$('#ckVid'),sw=R.k
   try{c.getContext('2d').drawImage(src,0,0,c.width,c.height);drawPose(Object.assign(c,{}),R.frames[R.key].lm,R.w,R.h,'');/*drawPose clears*/}catch{}
   const c2=document.createElement('canvas');c2.width=c.width;c2.height=c.height;const x=c2.getContext('2d');try{x.drawImage(src,0,0,c.width,c.height)}catch{}x.drawImage(c,0,0);
   try{return c2.toDataURL('image/jpeg',.6)}catch{return''}};
-const saveResult=()=>{const R=ckCur;const go=()=>{const ex=EXS.find(e=>e.id===R.ex);R.id=uid();
+const updateSaved=()=>{const R=ckCur;if(!R||!R.ex)return;const c=R.id&&CH.find(x=>x.id===R.id);if(!c){saveResult();return}Object.assign(c,{ex:R.ex,name:exOf(R.ex).n,score:R.score,reps:R.reps,find:R.find});saveCH();renderCkHist()};
+const saveResult=()=>{const R=ckCur;if(!R.ex)return;const go=()=>{const ex=exOf(R.ex);R.id=uid();
   CH.unshift({id:R.id,date:today(),ts:Date.now(),ex:R.ex,name:ex.n,score:R.score,reps:R.reps,kind:R.kind,find:R.find,img:thumb()});CH=CH.slice(0,40);
   if(!saveCH())$('#ckStatus').textContent='Speicher voll – die Bewertung wurde nicht gespeichert.';renderCkHist()};
   if(R.kind==='vid'){const v=$('#ckVid');const h=()=>{v.removeEventListener('seeked',h);setTimeout(go,50)};v.addEventListener('seeked',h);setTimeout(()=>{if(!R.id){v.removeEventListener('seeked',h);go()}},2500)}else go()};
+
 const renderCkHist=()=>{$('#ckHist').innerHTML=CH.length?CH.map(c=>`<div class="ckh">${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c.img||'')?`<img src="${c.img}" alt="">`:'<span></span>'}<div><b>${esc(c.name)}</b><small>${esc(fd(c.date))}${c.kind==='vid'?' · '+esc(c.reps)+' Wdh.':' · Foto'}</small></div><div class="sc">${esc(c.score)}<button class="icon" data-ckx="${esc(c.id)}" aria-label="Bewertung löschen">×</button></div>
   <details><summary>${esc(verdict(+c.score))} – Details</summary><ul>${(c.find||[]).map(x=>`<li><b>${esc(x.t)}</b> ${esc(x.d)}</li>`).join('')}</ul></details></div>`).join(''):'<p class="empty">Noch keine Bewertungen. Wähle oben ein Video oder Foto.</p>'};
 $('#ckHist').addEventListener('click',e=>{const b=e.target.closest('[data-ckx]');if(!b)return;const i=CH.findIndex(c=>c.id===b.dataset.ckx);if(i<0)return;const [c]=CH.splice(i,1);saveCH();renderCkHist();toast('Bewertung gelöscht.');undoFn=()=>{CH.splice(i,0,c);saveCH();renderCkHist()}});
