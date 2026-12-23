@@ -123,7 +123,7 @@ details{margin-top:16px;font-size:14px;color:var(--mut)}
 .finds .ok .ic{background:#3fc47c}.finds .warn .ic{background:#f2c230}.finds .bad .ic{background:#ff6b5e}.finds .info .ic{background:#9a9da2}
 .ckh{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:12px;align-items:center;border-top:1px solid var(--line);padding:10px 0}.ckh:first-child{border-top:0}
 .ckh img{width:72px;height:72px;object-fit:cover;border-radius:8px;background:#000}.ckh b{font-family:"Barlow Condensed",sans-serif;font-size:19px;font-weight:600}.ckh small{display:block;color:var(--mut);font-size:13px}
-.ckh .sc{font:600 26px "Barlow Condensed",sans-serif;text-align:right}.ckh details{grid-column:1/-1;font-size:14px;color:var(--mut)}.ckh details ul{margin:6px 0;padding-left:18px}
+.ckh .th{position:relative;width:72px;height:72px;border-radius:8px;background:#000;overflow:hidden}.ckh .th i{position:absolute;inset:auto 4px 4px auto;width:24px;height:24px;border-radius:50%;background:var(--acc);color:#000;font:700 12px/24px sans-serif;text-align:center;font-style:normal}.ckh.has{cursor:pointer}.ckh.has:hover b{text-decoration:underline}.ckh.on{background:rgba(242,194,48,.12);border-radius:10px;padding-left:10px;padding-right:10px}.ckh .sc{font:600 26px "Barlow Condensed",sans-serif;text-align:right}.ckh details{grid-column:1/-1;font-size:14px;color:var(--mut)}.ckh details ul{margin:6px 0;padding-left:18px}
 .tips{margin:0 0 8px;padding-left:20px}.tips li{margin-bottom:6px}
 @media(max-width:900px){.ckstage{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}.stage{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(3,minmax(0,1fr));order:-1}}
@@ -275,6 +275,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   </div>
   <div class="card">
     <h2>Frühere Bewertungen</h2>
+    <p style="margin:-4px 0 6px;font-size:14px;color:var(--mut)">Tippe auf eine Bewertung mit ▶, um Video und Analyse wieder anzusehen. Die Videos der letzten 15 Bewertungen bleiben auf deinem Handy gespeichert.</p>
     <div id="ckHist"></div>
   </div>
 </div></section>
@@ -293,7 +294,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
 <section class="band" style="padding-top:0"><div class="wrap card">
   <h2>Daten &amp; Sicherung</h2>
-  <p style="margin:-4px 0 10px;font-size:13px;color:var(--mut)">App-Version 7 (24.12.)</p>
+  <p style="margin:-4px 0 10px;font-size:13px;color:var(--mut)">App-Version 8 (24.12.)</p>
   <p class="msg" id="store"></p>
   <div class="acts"><button type="button" class="btn" id="exp">Daten sichern</button><label class="btn" for="imp" style="margin:0;color:var(--ink);display:inline-flex;align-items:center">Sicherung laden</label><input type="file" id="imp" accept="application/json,.json" hidden><span class="msg" id="bMsg"></span></div>
 </div></section>
@@ -585,7 +586,7 @@ const detect=cv=>{const r=PL.detectForVideo(cv,tsc+=50);const l=r&&r.landmarks&&
 const setProg=f=>{$('#ckProg').hidden=f==null;$('#ckBar').style.width=Math.round((f||0)*100)+'%'};
 const seek=(v,t)=>new Promise(r=>{let done=false;const fin=()=>{if(done)return;done=true;v.removeEventListener('seeked',fin);r()};v.addEventListener('seeked',fin);v.currentTime=t;setTimeout(fin,2000)});
 
-$('#ckFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f||ckBusy)return;ckBusy=true;const st=$('#ckStatus');
+$('#ckFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f||ckBusy)return;ckBusy=true;const st=$('#ckStatus');ckBlob=f;
   try{st.textContent='Bewegungserkennung wird geladen … (beim ersten Mal ca. 20 MB)';setProg(0.02);await loadPL();
     if(ckUrl)URL.revokeObjectURL(ckUrl);ckUrl=URL.createObjectURL(f);
     const isV=f.type.startsWith('video')||/\.(mov|mp4|m4v|webm|3gp)$/i.test(f.name);
@@ -745,17 +746,37 @@ const thumb=()=>{const R=ckCur,src=R.kind==='img'?$('#ckImg'):$('#ckVid'),sw=R.k
   try{c.getContext('2d').drawImage(src,0,0,c.width,c.height);drawPose(Object.assign(c,{}),R.frames[R.key].lm,R.w,R.h,'');/*drawPose clears*/}catch{}
   const c2=document.createElement('canvas');c2.width=c.width;c2.height=c.height;const x=c2.getContext('2d');try{x.drawImage(src,0,0,c.width,c.height)}catch{}x.drawImage(c,0,0);
   try{return c2.toDataURL('image/jpeg',.6)}catch{return''}};
-const updateSaved=()=>{const R=ckCur;if(!R||!R.ex)return;const c=R.id&&CH.find(x=>x.id===R.id);if(!c){saveResult();return}Object.assign(c,{ex:R.ex,name:exOf(R.ex).n,score:R.score,reps:R.reps,find:R.find});saveCH();renderCkHist()};
+// ---- Videos + Analyse im Gerätespeicher (IndexedDB) ----
+let ckBlob=null;const MEDIA_MAX=15;
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('kraftlog-media',1);r.onupgradeneeded=()=>r.result.createObjectStore('clips');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const idbDo=(mode,fn)=>idb().then(db=>new Promise((res,rej)=>{const tx=db.transaction('clips',mode),st=tx.objectStore('clips');let out;const q=fn(st);if(q)q.onsuccess=()=>{out=q.result};tx.oncomplete=()=>{db.close();res(out)};tx.onerror=tx.onabort=()=>{db.close();rej(tx.error)}}));
+const idbPut=(k,v)=>idbDo('readwrite',st=>st.put(v,k)),idbGet=k=>idbDo('readonly',st=>st.get(k)),idbKeys=()=>idbDo('readonly',st=>st.getAllKeys()),idbDel=k=>idbDo('readwrite',st=>st.delete(k));
+const pruneMedia=async()=>{try{const keep=new Set(CH.filter(c=>c.media).slice(0,MEDIA_MAX).map(c=>c.id));let ch=false;CH.forEach(c=>{if(c.media&&!keep.has(c.id)){c.media=false;ch=true}});if(ch){saveCH();renderCkHist()}
+  for(const k of await idbKeys())if(!keep.has(k)&&!CH.some(c=>c.id===k&&c.media))await idbDel(k)}catch{}};
+const storeMedia=async R=>{const c=CH.find(x=>x.id===R.id);if(!c||!ckBlob)return;
+  try{await idbPut(R.id,{blob:ckBlob,sel:ckEx,data:{kind:R.kind,w:R.w,h:R.h,dur:R.dur,frames:R.frames.map(f=>({t:f.t,lm:f.lm}))}});c.media=true;saveCH();renderCkHist();
+    if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});pruneMedia()}
+  catch{$('#ckStatus').textContent='Bewertung gespeichert, das Video aber nicht (Gerätespeicher voll?). Ältere Videos lassen sich durch Löschen von Bewertungen freigeben.'}};
+const openCk=async id=>{if(ckBusy)return;const c=CH.find(x=>x.id===id);if(!c)return;let rec=null;try{rec=c.media?await idbGet(id):null}catch{}
+  if(!rec){toast(c.media?'Video konnte nicht geladen werden.':'Zu dieser Bewertung ist kein Video gespeichert'+(c.kind?' (nur die '+MEDIA_MAX+' neuesten werden aufbewahrt).':'.'));undoFn=null;return}
+  ckBusy=true;try{if(ckUrl)URL.revokeObjectURL(ckUrl);ckUrl=URL.createObjectURL(rec.blob);ckBlob=null;
+    const v=$('#ckVid'),im=$('#ckImg');
+    if(rec.data.kind==='vid'){im.hidden=true;v.hidden=false;v.src=ckUrl;await new Promise((r,j)=>{v.onloadeddata=r;v.onerror=()=>j(new Error('Video'));v.load();setTimeout(r,4000)})}
+    else{v.hidden=true;v.removeAttribute('src');im.hidden=false;await new Promise((r,j)=>{im.onload=r;im.onerror=()=>j(new Error('Foto'));im.src=ckUrl})}
+    ckCur={...rec.data,id};ckEx=rec.sel||c.ex;renderEx();evaluate(ckCur);$('#ckStatus').textContent='';showRes();
+    $('#ckStage').scrollIntoView({behavior:'smooth',block:'start'})}
+  catch{toast('Video konnte nicht geöffnet werden.');undoFn=null}finally{ckBusy=false}};
+const updateSaved=()=>{const R=ckCur;if(!R||!R.ex)return;const c=R.id&&CH.find(x=>x.id===R.id);if(!c){saveResult();return}Object.assign(c,{ex:R.ex,name:exOf(R.ex).n,score:R.score,reps:R.reps,find:R.find});saveCH();renderCkHist();if(c.media)idbGet(c.id).then(r=>{if(r){r.sel=ckEx;return idbPut(c.id,r)}}).catch(()=>{})};
 const saveResult=()=>{const R=ckCur;if(!R.ex)return;const go=()=>{const ex=exOf(R.ex);R.id=uid();
   CH.unshift({id:R.id,date:today(),ts:Date.now(),ex:R.ex,name:ex.n,score:R.score,reps:R.reps,kind:R.kind,find:R.find,img:thumb()});CH=CH.slice(0,40);
-  if(!saveCH())$('#ckStatus').textContent='Speicher voll – die Bewertung wurde nicht gespeichert.';renderCkHist()};
+  if(!saveCH())$('#ckStatus').textContent='Speicher voll – die Bewertung wurde nicht gespeichert.';else storeMedia(R);renderCkHist()};
   if(R.kind==='vid'){const v=$('#ckVid');const h=()=>{v.removeEventListener('seeked',h);setTimeout(go,50)};v.addEventListener('seeked',h);setTimeout(()=>{if(!R.id){v.removeEventListener('seeked',h);go()}},2500)}else go()};
 
-const renderCkHist=()=>{$('#ckHist').innerHTML=CH.length?CH.map(c=>`<div class="ckh">${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c.img||'')?`<img src="${c.img}" alt="">`:'<span></span>'}<div><b>${esc(c.name)}</b><small>${esc(fd(c.date))}${c.kind==='vid'?' · '+esc(c.reps)+' Wdh.':' · Foto'}</small></div><div class="sc">${esc(c.score)}<button class="icon" data-ckx="${esc(c.id)}" aria-label="Bewertung löschen">×</button></div>
+const renderCkHist=()=>{$('#ckHist').innerHTML=CH.length?CH.map(c=>`<div class="ckh${c.media?' has':''}${ckCur&&ckCur.id===c.id?' on':''}" data-cko="${esc(c.id)}"><span class="th">${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c.img||'')?`<img src="${c.img}" alt="">`:''}${c.media?'<i>'+(c.kind==='vid'?'▶':'⤢')+'</i>':''}</span><div><b>${esc(c.name)}</b><small>${esc(fd(c.date))}${c.kind==='vid'?' · '+esc(c.reps)+' Wdh.':' · Foto'}</small></div><div class="sc">${esc(c.score)}<button class="icon" data-ckx="${esc(c.id)}" aria-label="Bewertung löschen">×</button></div>
   <details><summary>${esc(verdict(+c.score))} – Details</summary><ul>${(c.find||[]).map(x=>`<li><b>${esc(x.t)}</b> ${esc(x.d)}</li>`).join('')}</ul></details></div>`).join(''):'<p class="empty">Noch keine Bewertungen. Wähle oben ein Video oder Foto.</p>'};
-$('#ckHist').addEventListener('click',e=>{const b=e.target.closest('[data-ckx]');if(!b)return;const i=CH.findIndex(c=>c.id===b.dataset.ckx);if(i<0)return;const [c]=CH.splice(i,1);saveCH();renderCkHist();toast('Bewertung gelöscht.');undoFn=()=>{CH.splice(i,0,c);saveCH();renderCkHist()}});
+$('#ckHist').addEventListener('click',e=>{const b=e.target.closest('[data-ckx]');if(!b){if(e.target.closest('details'))return;const o=e.target.closest('[data-cko]');if(o)openCk(o.dataset.cko);return}const i=CH.findIndex(c=>c.id===b.dataset.ckx);if(i<0)return;const [c]=CH.splice(i,1);saveCH();renderCkHist();toast('Bewertung gelöscht.');undoFn=()=>{CH.splice(i,0,c);saveCH();renderCkHist()};setTimeout(pruneMedia,8000)});
 $('#ckSwitch').addEventListener('click',e=>{const x=e.currentTarget.dataset.x;if(!x||ckBusy||!ckCur)return;ckEx=x;renderEx();evaluate(ckCur);showRes();updateSaved()});
-renderEx();renderCkHist();
+renderEx();renderCkHist();setTimeout(pruneMedia,3000);
 
 // ---------- Ansichten ----------
 const views={kraft:$('#v-kraft'),ernaehrung:$('#v-food'),technik:$('#v-check')};
