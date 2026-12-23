@@ -261,7 +261,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     <div class="media" id="ckMedia"><video id="ckVid" playsinline muted controls preload="auto"></video><img id="ckImg" alt="Dein Foto" hidden><canvas id="ckCv"></canvas></div>
     <div class="ckres">
       <div class="score"><div class="num" id="ckScore">–</div><div><b id="ckLbl"></b><div class="note" id="ckMeta"></div></div></div>
-      <ul class="finds" id="ckFinds"></ul>
+      <ul class="finds" id="ckFinds"></ul><button class="btn up" id="ckSwitch" hidden style="margin-top:10px"></button>
       <p class="note">Messwerte aus einem 2D-Video – eine Orientierung, kein Ersatz für einen Trainer. Bei Schmerzen bitte ärztlich oder physiotherapeutisch abklären lassen.</p>
     </div>
   </div>
@@ -293,6 +293,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
 <section class="band" style="padding-top:0"><div class="wrap card">
   <h2>Daten &amp; Sicherung</h2>
+  <p style="margin:-4px 0 10px;font-size:13px;color:var(--mut)">App-Version 6 (24.12.)</p>
   <p class="msg" id="store"></p>
   <div class="acts"><button type="button" class="btn" id="exp">Daten sichern</button><label class="btn" for="imp" style="margin:0;color:var(--ink);display:inline-flex;align-items:center">Sicherung laden</label><input type="file" id="imp" accept="application/json,.json" hidden><span class="msg" id="bMsg"></span></div>
 </div></section>
@@ -623,14 +624,18 @@ const metrics=(R)=>{const{w,h,frames}=R;const vis=s=>frames.reduce((a,f)=>a+(f.l
       trunk:Math.atan2((sh.x-hp.x)*face,hp.y-sh.y)*180/Math.PI,line,sag:-cross,hipBelowKnee:hp.y>=kn.y-0.03*tl,
       bar:Math.abs(wr.x-an.x)/tl,upper:Math.atan2((el.x-sh.x)*face,el.y-sh.y)*180/Math.PI,wristUp:wr.y<no.y,
       front:sw>0.55,valgus:Math.abs(P(25).x-P(26).x)/(Math.abs(P(27).x-P(28).x)||1),
-      arm:Math.atan2(el.y-sh.y,Math.abs(el.x-sh.x))*180/Math.PI,shy:sh.y,wry:wr.y,tl,bodyH:Math.atan2(Math.abs(an.y-sh.y),Math.abs(an.x-sh.x))*180/Math.PI,kd:Math.abs((kL??0)-(kR??0)),
+      arm:Math.atan2(el.y-sh.y,Math.abs(el.x-sh.x))*180/Math.PI,shy:sh.y,wry:wr.y,any:an.y,hpy:hp.y,tl,bodyH:Math.atan2(Math.abs(an.y-sh.y),Math.abs(an.x-sh.x))*180/Math.PI,kd:Math.abs((kL??0)-(kR??0)),
       q:[sh,hp,kn,an,el,wr].reduce((a,p)=>a+p.v,0)/6}}};
 const classify=R=>{const M=R.frames.filter(f=>f.m).map(f=>f.m);if(!M.length)return null;
   const vals=k=>M.map(m=>m[k]).filter(x=>x!=null&&x<999),rng=k=>{const v=vals(k);return v.length?Math.max(...v)-Math.min(...v):0},med=k=>{const v=vals(k).sort((a,b)=>a-b);return v.length?v[v.length>>1]:null};
   if(med('bodyH')<35)return'pushup';if(M.length<6)return null;
-  const tl=med('tl')||1,rk=rng('knee'),rkm=rng('kneeMin'),rh=rng('hip'),re=rng('elbow'),shM=rng('shy')/tl,wrM=rng('wry')/tl,legs=Math.max(rk,rkm);
+  const tl=med('tl')||1,rk=rng('knee'),rkm=rng('kneeMin'),rh=rng('hip'),re=rng('elbow'),legs=Math.max(rk,rkm);
+  const prng=k=>{const v=vals(k).sort((a,b)=>a-b);return v.length>4?v[Math.floor(v.length*.9)]-v[Math.floor(v.length*.1)]:0};
+  const shM=prng('shy')/tl,wrM=prng('wry')/tl,hpM=prng('hpy')/tl,anM=prng('any')/tl,reR=prng('elbow');
+  // Dips/Klimmzug-artig: ganzer Körper (Schulter, Hüfte) bewegt sich, Hände bleiben fest, Arme beugen sich
+  if(reR>35&&shM>.2&&wrM<shM*.5&&(hpM>shM*.5||anM>.15))return'dips';
   if(legs>40||rh>45){if(rh>legs+25&&rk<50)return'deadlift';const lowK=Math.min(...vals('kneeMin')),kdB=M.filter(m=>m.kneeMin<lowK+20).map(m=>m.kd);if(kdB.length&&avg(kdB)>40)return'lunge';return'squat'}
-  if(re>40){if(M.filter(m=>m.wristUp).length/M.length>.3)return'press';if(shM>.2&&wrM<shM*.7)return'dips';return'curl'}
+  if(re>40){if(M.filter(m=>m.wristUp).length/M.length>.3)return'press';if(shM>.2&&wrM<shM*.6)return'dips';return'curl'}
   return null};
 const smooth=a=>a.map((x,i)=>{const w=a.slice(Math.max(0,i-2),i+3).filter(y=>y!=null);return x==null||!w.length?null:w.reduce((s,y)=>s+y,0)/w.length});
 const findReps=s=>{const v=s.filter(x=>x!=null);if(v.length<6)return[];const mx=Math.max(...v),mn=Math.min(...v),rg=mx-mn;if(rg<25)return[];
@@ -714,6 +719,7 @@ const verdict=s=>s>=85?'Sehr gut':s>=70?'Gut':s>=50?'Ausbaufähig':'Technik prü
 const showRes=()=>{const R=ckCur;$('#ckStage').hidden=false;$('#ckChartCard').hidden=R.kind!=='vid'||!R.ex;
   $('#ckScore').textContent=R.score??'–';$('#ckLbl').textContent=R.ex?verdict(R.score)+' · '+exOf(R.ex).n+(R.auto?' (automatisch erkannt)':''):'Übung wählen';
   $('#ckMeta').textContent=(R.kind==='vid'?(R.reps?R.reps+' Wiederholung'+(R.reps>1?'en':'')+' erkannt':'Keine vollständige Wiederholung erkannt')+(R.reptime?' · ca. '+fn(R.reptime,1)+' s je Wiederholung':''):'Foto – Bewertung der gezeigten Position')+(R.front?' · Ansicht von vorne':' · Ansicht von der Seite');
+  {const sb=$('#ckSwitch'),alt=!R.auto&&R.det&&R.det!==R.ex;sb.hidden=!alt;if(alt){sb.textContent='Als '+exOf(R.det).n+' bewerten';sb.dataset.x=R.det}}
   $('#ckFinds').innerHTML=R.find.map(x=>`<li class="${x.k}"><span class="ic">${IC[x.k]}</span><span><b>${esc(x.t)}</b>${esc(x.d)}</span></li>`).join('');
   if(R.kind==='vid'){const v=$('#ckVid');v.currentTime=R.frames[R.key].t}else overlay();drawCk();renderCkHist()};
 const ckSvg=$('#ckChart');
@@ -739,6 +745,7 @@ const saveResult=()=>{const R=ckCur;if(!R.ex)return;const go=()=>{const ex=exOf(
 const renderCkHist=()=>{$('#ckHist').innerHTML=CH.length?CH.map(c=>`<div class="ckh">${/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(c.img||'')?`<img src="${c.img}" alt="">`:'<span></span>'}<div><b>${esc(c.name)}</b><small>${esc(fd(c.date))}${c.kind==='vid'?' · '+esc(c.reps)+' Wdh.':' · Foto'}</small></div><div class="sc">${esc(c.score)}<button class="icon" data-ckx="${esc(c.id)}" aria-label="Bewertung löschen">×</button></div>
   <details><summary>${esc(verdict(+c.score))} – Details</summary><ul>${(c.find||[]).map(x=>`<li><b>${esc(x.t)}</b> ${esc(x.d)}</li>`).join('')}</ul></details></div>`).join(''):'<p class="empty">Noch keine Bewertungen. Wähle oben ein Video oder Foto.</p>'};
 $('#ckHist').addEventListener('click',e=>{const b=e.target.closest('[data-ckx]');if(!b)return;const i=CH.findIndex(c=>c.id===b.dataset.ckx);if(i<0)return;const [c]=CH.splice(i,1);saveCH();renderCkHist();toast('Bewertung gelöscht.');undoFn=()=>{CH.splice(i,0,c);saveCH();renderCkHist()}});
+$('#ckSwitch').addEventListener('click',e=>{const x=e.currentTarget.dataset.x;if(!x||ckBusy||!ckCur)return;ckEx=x;renderEx();evaluate(ckCur);showRes();updateSaved()});
 renderEx();renderCkHist();
 
 // ---------- Ansichten ----------
